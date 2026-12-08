@@ -27,50 +27,42 @@ namespace WordFrequency
         public static FeatureScore[] Calculate(IReadOnlyList<LabeledDocument> documents,
             IReadOnlyList<string> vocabulary)
         {
-            LabeledDocument[] samples = documents.ToArray();
-            if (samples.Length == 0)
+            if (documents.Count == 0)
                 throw new ArgumentException("Este necesar cel putin un document.");
 
-            if (samples.Any(document => document.Classes.Length == 0))
+            if (documents.Any(document => document.Classes.Length == 0))
                 throw new InvalidDataException("Fiecare document trebuie sa aiba cel putin o clasa.");
-            string[] classes = samples.SelectMany(document => document.Classes)
-                .Distinct(StringComparer.Ordinal).ToArray();
-            var classIndices = classes.Select((name, index) => (name, index))
-                .ToDictionary(entry => entry.name, entry => entry.index, StringComparer.Ordinal);
-            var classTotals = new int[classes.Length];
-            var presentCounts = vocabulary.ToDictionary(word => word, _ => new int[classes.Length], StringComparer.Ordinal);
-
-            // Numaram o singura data documentele si clasele pentru fiecare cuvant.
-            foreach (LabeledDocument document in samples)
-            {
-                int[] documentClasses = document.Classes.Distinct(StringComparer.Ordinal)
-                    .Select(name => classIndices[name]).ToArray();
-                foreach (int index in documentClasses) classTotals[index]++;
-                foreach (var entry in document.Frequencies)
-                {
-                    if (entry.Value <= 0 || !presentCounts.TryGetValue(entry.Key, out int[]? counts)) continue;
-                    foreach (int index in documentClasses) counts[index]++;
-                }
-            }
-
-            // Distributia tuturor atribuirilor document-topic, nu media entropiilor binare.
-            // Cu o clasa per document, totalul coincide cu numarul documentelor.
-            double total = classTotals.Sum(count => (double)count);
-            double initialEntropy = CalculateEntropy(classTotals);
+            double initialEntropy = CalculateClassEntropy(documents);
             var scores = new List<FeatureScore>();
             foreach (string word in vocabulary)
             {
-                double present = presentCounts[word].Sum(count => (double)count);
-                double absent = total - present;
-                int[] absentCounts = classTotals.Select((total, index) => total - presentCounts[word][index]).ToArray();
-                double presentEntropy = CalculateEntropy(presentCounts[word]);
-                double absentEntropy = CalculateEntropy(absentCounts);
+                // Pentru IG conteaza doar prezenta, nu numarul de aparitii.
+                // Un cuvant absent din vectorul rar are frecventa 0.
+                LabeledDocument[] present = documents.Where(document =>
+                    document.Frequencies.GetValueOrDefault(word) > 0).ToArray();
+                LabeledDocument[] absent = documents.Where(document =>
+                    document.Frequencies.GetValueOrDefault(word) <= 0).ToArray();
+
+                double presentWeight = (double)present.Length / documents.Count;
+                double absentWeight = (double)absent.Length / documents.Count;
                 double gain = initialEntropy
-                    - present / total * presentEntropy
-                    - absent / total * absentEntropy;
+                    - presentWeight * CalculateClassEntropy(present)
+                    - absentWeight * CalculateClassEntropy(absent);
                 scores.Add(new FeatureScore(word, Math.Max(0, gain)));
             }
             return scores.ToArray();
+        }
+
+        private static double CalculateClassEntropy(IEnumerable<LabeledDocument> documents)
+        {
+            var classCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (LabeledDocument document in documents)
+            {
+                // O clasa se numara o singura data in acelasi document.
+                foreach (string label in document.Classes.Distinct(StringComparer.Ordinal))
+                    classCounts[label] = classCounts.GetValueOrDefault(label) + 1;
+            }
+            return CalculateEntropy(classCounts.Values);
         }
 
         public static FeatureScore[] SelectByMinimumGain(IEnumerable<FeatureScore> scores, double minimumGain)

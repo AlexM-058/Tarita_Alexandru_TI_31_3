@@ -16,7 +16,18 @@ foreach (string set in sets)
     GlobalVocabulary.SaveGlobalVector(vocabulary, $"output/vectors/global/{name}_global.txt");
 }
 
-FeatureSelection.Run(minimumGain);
+// Rezultatul temei Extragerea Trasaturilor devine intrarea laboratorului 3.
+string originalFile = "output/vectors/Reuters_34/original.txt";
+FeatureExtraction.CreateDataset("output/Reuters_34/Training", "output/Reuters_34/Testing", originalFile);
+
+string selectionFolder = "output/selection/laborator3";
+string scoredFile = Path.Combine(selectionFolder, "scored.txt");
+
+// Etapa 1: calculam relevanta fiecarui atribut.
+FeatureSelection.CalculateGain(originalFile, scoredFile);
+
+// Etapa 2: aplicam pragul si salvam separat vectorii train si test.
+FeatureSelection.SelectFeatures(scoredFile, selectionFolder, minimumGain);
 
 double reuters34Entropy = InformationGain.CalculateEntropy(
     VectorMetadata.CountTopics("output/Reuters_34/Training", "output/Reuters_34/Testing").Values);
